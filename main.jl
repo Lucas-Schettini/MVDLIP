@@ -2,7 +2,7 @@ using JuMP, CPLEX
 using JSON3
 using Combinatorics
 
-data = JSON3.read("teste_sem_splitting.json")
+data = JSON3.read("testeL.json")
 
 D = Int.(data.sets.D)
 V = Int.(data.sets.V)
@@ -26,9 +26,9 @@ E = union(Er, Enr)
 Ap = [(garc.i, garc.j) for garc in data.Ap]
 dc = Dict((garc.i, garc.j) => garc.dij for garc in data.Ap) #fazer dij = dji?
 
-T = [1,2]
+T = [1]
 K = [1,2]
-kappa = [10 for d in D]
+kappa = Dict((d, k) => 2 for d in D, k in K)
 
 model = Model(CPLEX.Optimizer)
 
@@ -36,14 +36,16 @@ AE = vcat(E, [(j,i) for (i,j) in E]) # E no sentido (i,j) e (j,i)
 AEnr = vcat(Enr, [(j,i) for (i,j) in Enr]) # Enr nos dois sentidos
 AEr  = vcat(Er, [(j,i) for (i,j) in Er]) # Er nos dois sentidos
 
+delta_plus = Dict(v => [(i,j) for (i,j) in AE   if i == v] for v in VrD)  
+delta_minus = Dict(v => [(i,j) for (i,j) in AE   if j == v] for v in VrD)  
+delta_plus_nr = Dict(v => [(i,j) for (i,j) in AEnr if i == v] for v in VrD)
+delta_minus_nr = Dict(v => [(i,j) for (i,j) in AEnr if j == v] for v in VrD)
+
 @variable(model, w[(i,j) in Ap, t in T], Bin)
 @variable(model, z[d in D, t in T], Bin)
 @variable(model, g[(i,j) in Ap, t in T] >= 0)
 @variable(model, x[e in AE, t in T, d in D, k in K], Bin)
 @variable(model, y[e in AEnr, t in T, d in D, k in K], Bin)
-#@variable(model, a[(i,j) in AE, t in T, d in D, k in K], Bin)
-#@variable(model, b[(i,j) in AEnr, t in T, d in D, k in K], Bin)
-#@variable(model, p[v in V, t in T, d in D, k in K], Int)
 @variable(model, u[v in VrD, t in T, d in D, k in K] >= 0) # acho que ele se define sozinho como inteiro
 @variable(model, f[(i,j) in AE, t in T, d in D, k in K] >= 0)
 @variable(model, m >= 0)
@@ -51,9 +53,9 @@ AEr  = vcat(Er, [(j,i) for (i,j) in Er]) # Er nos dois sentidos
 @objective(model, Min, m)
 
 #Restrição de Min Max
-vs = 4
-vc = 14
-vd = 6 # Maior do que a velocidade de serviço
+vs = 10
+vc = 10
+vd = 10 # Maior ou igual do que a velocidade de serviço
 
 ts = Dict()
 
@@ -71,7 +73,11 @@ t_terra = Dict((i,j) => dc[(i,j)]/vc for (i,j) in Ap)
 
 @constraint(model, con2[t in T],
     sum(t_terra[(i,j)] * w[(i,j),t] for (i,j) in Ap) +
-    # sum(kappa[d] * z[d,t] for d in D) #+
+    sum(
+        kappa[(d,k)] * (sum(x[a,t,d,k] for a in delta_plus[d]) +
+                        sum(y[a,t,d,k] for a in delta_plus_nr[d]))
+        for d in D, k in K
+    ) +
     sum(
         sum(ts[e] * x[e,t,d,k] for e in AEr) +
         sum(tvoo[e] * (x[e,t,d,k] + y[e,t,d,k]) for e in AEnr)
@@ -108,11 +114,6 @@ D0 = union([0], D)
 
 # #Roteamento aéreo
 
-delta_plus     = Dict(v => [(i,j) for (i,j) in AE   if i == v] for v in VrD)  
-delta_minus    = Dict(v => [(i,j) for (i,j) in AE   if j == v] for v in VrD)  
-delta_plus_nr  = Dict(v => [(i,j) for (i,j) in AEnr if i == v] for v in VrD)
-delta_minus_nr = Dict(v => [(i,j) for (i,j) in AEnr if j == v] for v in VrD)
-
 @constraint(model, con10[v in VrD, t in T, d in D, k in K],
     sum(x[a,t,d,k] for a in delta_plus[v])  + sum(y[a,t,d,k] for a in delta_plus_nr[v]) ==
     sum(x[a,t,d,k] for a in delta_minus[v]) + sum(y[a,t,d,k] for a in delta_minus_nr[v]))
@@ -123,44 +124,46 @@ delta_minus_nr = Dict(v => [(i,j) for (i,j) in AEnr if j == v] for v in VrD)
     u[v,t,d,k]
     )
 
-@constraint(model, testcon[v in VrD, t in T, d in D, k in K; v != d],
+@constraint(model, con12[v in VrD, t in T, d in D, k in K; v != d],
     sum(x[a,t,d,k] for a in delta_plus[v]) + sum(y[a,t,d,k] for a in delta_plus_nr[v]) 
     + sum(x[a,t,d,k] for a in delta_minus[v]) + sum(y[a,t,d,k] for a in delta_minus_nr[v]) 
     == u[v,t,d,k])
 
-delta_size = Dict(v => length(delta_minus[v]) + length(delta_minus_nr[v]) for v in VrD)
-Mpn = Dict(d => sum(delta_size[v] for v in VrD if v != d) for d in D) #nós possíveis de alcançar
+Mf = length(E) + length(Enr) - 1
 
-@constraint(model, con12x[(i,j) in AEr, t in T, d in D, k in K],
-    f[(i,j),t,d,k] <= (Mpn[d] - 1) * x[(i,j),t,d,k])
-@constraint(model, con12y[(i,j) in AEnr, t in T, d in D, k in K],
-    f[(i,j),t,d,k] <= (Mpn[d] - 1) * (x[(i,j),t,d,k] + y[(i,j),t,d,k]))
+@constraint(model, con13[(i,j) in AEr, t in T, d in D, k in K],
+    f[(i,j),t,d,k] <= Mf * x[(i,j),t,d,k])
+@constraint(model, con14[(i,j) in AEnr, t in T, d in D, k in K],
+    f[(i,j),t,d,k] <= Mf * (x[(i,j),t,d,k] + y[(i,j),t,d,k]))
 
-@constraint(model, con13[(i,j) in AEr], 
+@constraint(model, con15[(i,j) in AEr], 
     sum((x[(i,j),t,d,k] + x[(j,i),t,d,k]) for t in T for d in D for k in K) >= 1)
 
-@constraint(model, con14[(i,j) in AE, t in T, d in D, k in K],
+@constraint(model, con16[(i,j) in AE, t in T, d in D, k in K],
     x[(i,j),t,d,k] + x[(j,i),t,d,k] <= 1)
 
-@constraint(model, con15[(i,j) in AEnr, t in T, d in D, k in K],
+@constraint(model, con17[(i,j) in AEnr, t in T, d in D, k in K],
     y[(i,j),t,d,k] + y[(j,i),t,d,k] <= 1)    
 
-@constraint(model, con16[(i,j) in AEnr, d in D, k in K, t in T], 
+@constraint(model, con18[(i,j) in AEnr, d in D, k in K, t in T], 
     x[(i,j),t,d,k] + x[(j,i),t,d,k] >= y[(i,j),t,d,k] + y[(j,i),t,d,k])
 
-# L = 4
+L = 40
 
-# @constraint(model, con17[d in D, k in K, t in T],
-#     sum(ts[e]*x[e,t,d,k] for e in AEr) + 
-#     sum(tvoo[e]*(x[e,t,d,k] + y[e,t,d,k]) for e in AEnr) <= 
-#     L*z[d,t])
+@constraint(model, con19[d in D, k in K, t in T],
+    sum(ts[e]*x[e,t,d,k] for e in AEr) + 
+    sum(tvoo[e]*(x[e,t,d,k] + y[e,t,d,k]) for e in AEnr) <= 
+    L*z[d,t])
 
-@constraint(model, con18[e in AE, d in D, k in K, t in T],
-    x[e,t,d,k] <= z[d,t])
+# @constraint(model, con20[e in AE, d in D, k in K, t in T],
+#     x[e,t,d,k] <= z[d,t])
 
-# @constraint(model, con19[t in T, d in D, k in K; k < K[end]],
-#     sum(x[a,t,d,k]   for a in AE) >=
-#     sum(x[a,t,d,k+1] for a in AE))
+@constraint(model, con20[d in D, k in K, t in T],
+    sum(x[a,t,d,k] for a in delta_plus[d]) + sum(y[a,t,d,k] for a in delta_plus_nr[d]) <= z[d,t])
+
+@constraint(model, con21[d in D, k in K, t in T; k < K[end]],
+    sum(x[a,t,d,k] for a in delta_plus[d]) + sum(y[a,t,d,k] for a in delta_plus_nr[d]) >=
+    sum(x[a,t,d,k+1] for a in delta_plus[d]) + sum(y[a,t,d,k+1] for a in delta_plus_nr[d]))
 
 #write_to_file(model, "modelo.lp")
 
