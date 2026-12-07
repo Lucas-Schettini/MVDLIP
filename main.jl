@@ -2,7 +2,7 @@ using JuMP, CPLEX
 using JSON3
 using Combinatorics
 
-data = JSON3.read("testeL.json")
+data = JSON3.read("teste_sem_t.json")
 
 D = Int.(data.sets.D)
 V = Int.(data.sets.V)
@@ -26,7 +26,7 @@ E = union(Er, Enr)
 Ap = [(garc.i, garc.j) for garc in data.Ap]
 dc = Dict((garc.i, garc.j) => garc.dij for garc in data.Ap) #fazer dij = dji?
 
-T = [1]
+T = [1,2]
 K = [1,2]
 kappa = Dict((d, k) => 2 for d in D, k in K)
 
@@ -44,10 +44,10 @@ delta_minus_nr = Dict(v => [(i,j) for (i,j) in AEnr if j == v] for v in VrD)
 @variable(model, w[(i,j) in Ap, t in T], Bin)
 @variable(model, z[d in D, t in T], Bin)
 @variable(model, g[(i,j) in Ap, t in T] >= 0)
-@variable(model, x[e in AE, t in T, d in D, k in K], Bin)
-@variable(model, y[e in AEnr, t in T, d in D, k in K], Bin)
-@variable(model, u[v in VrD, t in T, d in D, k in K] >= 0) # acho que ele se define sozinho como inteiro
-@variable(model, f[(i,j) in AE, t in T, d in D, k in K] >= 0)
+@variable(model, x[e in AE, d in D, k in K], Bin)
+@variable(model, y[e in AEnr, d in D, k in K], Bin)
+@variable(model, u[v in VrD, d in D, k in K] >= 0) # acho que ele se define sozinho como inteiro
+@variable(model, f[(i,j) in AE, d in D, k in K] >= 0)
 @variable(model, m >= 0)
 
 @objective(model, Min, m)
@@ -74,13 +74,13 @@ t_terra = Dict((i,j) => dc[(i,j)]/vc for (i,j) in Ap)
 @constraint(model, con2[t in T],
     sum(t_terra[(i,j)] * w[(i,j),t] for (i,j) in Ap) +
     sum(
-        kappa[(d,k)] * (sum(x[a,t,d,k] for a in delta_plus[d]) +
-                        sum(y[a,t,d,k] for a in delta_plus_nr[d]))
+        kappa[(d,k)] * (sum(x[a,d,k] for a in delta_plus[d]) +
+                        sum(y[a,d,k] for a in delta_plus_nr[d]))
         for d in D, k in K
     ) +
     sum(
-        sum(ts[e] * x[e,t,d,k] for e in AEr) +
-        sum(tvoo[e] * (x[e,t,d,k] + y[e,t,d,k]) for e in AEnr)
+        sum(ts[e] * x[e,d,k] for e in AEr) +
+        sum(tvoo[e] * (x[e,d,k] + y[e,d,k]) for e in AEnr)
         for d in D, k in K
     ) 
     <= m
@@ -114,56 +114,54 @@ D0 = union([0], D)
 
 # #Roteamento aéreo
 
-@constraint(model, con10[v in VrD, t in T, d in D, k in K],
-    sum(x[a,t,d,k] for a in delta_plus[v])  + sum(y[a,t,d,k] for a in delta_plus_nr[v]) ==
-    sum(x[a,t,d,k] for a in delta_minus[v]) + sum(y[a,t,d,k] for a in delta_minus_nr[v]))
+@constraint(model, con10[v in VrD, d in D, k in K],
+    sum(x[a,d,k] for a in delta_plus[v])  + sum(y[a,d,k] for a in delta_plus_nr[v]) ==
+    sum(x[a,d,k] for a in delta_minus[v]) + sum(y[a,d,k] for a in delta_minus_nr[v]))
 
-@constraint(model, con11[v in VrD, t in T, d in D, k in K; v != d],
-    sum(f[a,t,d,k] for a in delta_plus[v]) - sum(f[a,t,d,k] for a in delta_minus[v]) == 
-    #x[(v,j),t,d,k]
-    u[v,t,d,k]
+@constraint(model, con11[v in VrD, d in D, k in K; v != d],
+    sum(f[a,d,k] for a in delta_plus[v]) - sum(f[a,d,k] for a in delta_minus[v]) == 
+    #x[(v,j),d,k]
+    u[v,d,k]
     )
 
-@constraint(model, con12[v in VrD, t in T, d in D, k in K; v != d],
-    sum(x[a,t,d,k] for a in delta_plus[v]) + sum(y[a,t,d,k] for a in delta_plus_nr[v]) 
-    + sum(x[a,t,d,k] for a in delta_minus[v]) + sum(y[a,t,d,k] for a in delta_minus_nr[v]) 
-    == u[v,t,d,k])
+@constraint(model, con12[v in VrD, d in D, k in K; v != d],
+    sum(x[a,d,k] for a in delta_plus[v]) + sum(y[a,d,k] for a in delta_plus_nr[v]) 
+    + sum(x[a,d,k] for a in delta_minus[v]) + sum(y[a,d,k] for a in delta_minus_nr[v]) 
+    == u[v,d,k])
 
 Mf = length(E) + length(Enr) - 1
 
-@constraint(model, con13[(i,j) in AEr, t in T, d in D, k in K],
-    f[(i,j),t,d,k] <= Mf * x[(i,j),t,d,k])
-@constraint(model, con14[(i,j) in AEnr, t in T, d in D, k in K],
-    f[(i,j),t,d,k] <= Mf * (x[(i,j),t,d,k] + y[(i,j),t,d,k]))
+@constraint(model, con13[(i,j) in AEr, d in D, k in K],
+    f[(i,j),d,k] <= Mf * x[(i,j),d,k])
+@constraint(model, con14[(i,j) in AEnr, d in D, k in K],
+    f[(i,j),d,k] <= Mf * (x[(i,j),d,k] + y[(i,j),d,k]))
 
 @constraint(model, con15[(i,j) in AEr], 
-    sum((x[(i,j),t,d,k] + x[(j,i),t,d,k]) for t in T for d in D for k in K) >= 1)
+    sum((x[(i,j),d,k] + x[(j,i),d,k]) for d in D for k in K) >= 1)
 
-@constraint(model, con16[(i,j) in AE, t in T, d in D, k in K],
-    x[(i,j),t,d,k] + x[(j,i),t,d,k] <= 1)
+@constraint(model, con16[(i,j) in AE, d in D, k in K],
+    x[(i,j),d,k] + x[(j,i),d,k] <= 1)
 
-@constraint(model, con17[(i,j) in AEnr, t in T, d in D, k in K],
-    y[(i,j),t,d,k] + y[(j,i),t,d,k] <= 1)    
+@constraint(model, con17[(i,j) in AEnr, d in D, k in K],
+    y[(i,j),d,k] + y[(j,i),d,k] <= 1)    
 
-@constraint(model, con18[(i,j) in AEnr, d in D, k in K, t in T], 
-    x[(i,j),t,d,k] + x[(j,i),t,d,k] >= y[(i,j),t,d,k] + y[(j,i),t,d,k])
+@constraint(model, con18[(i,j) in AEnr, d in D, k in K], 
+    x[(i,j),d,k] + x[(j,i),d,k] >= y[(i,j),d,k] + y[(j,i),d,k])
 
 L = 40
 
-@constraint(model, con19[d in D, k in K, t in T],
-    sum(ts[e]*x[e,t,d,k] for e in AEr) + 
-    sum(tvoo[e]*(x[e,t,d,k] + y[e,t,d,k]) for e in AEnr) <= 
-    L*z[d,t])
+zd = Dict(d => sum(z[d,t] for t in T) for d in D)
 
-# @constraint(model, con20[e in AE, d in D, k in K, t in T],
-#     x[e,t,d,k] <= z[d,t])
+@constraint(model, con19[d in D, k in K],
+    sum(ts[e]*x[e,d,k] for e in AEr) +
+    sum(tvoo[e]*(x[e,d,k] + y[e,d,k]) for e in AEnr) <= L*zd[d])
 
-@constraint(model, con20[d in D, k in K, t in T],
-    sum(x[a,t,d,k] for a in delta_plus[d]) + sum(y[a,t,d,k] for a in delta_plus_nr[d]) <= z[d,t])
+@constraint(model, con20[d in D, k in K],
+    sum(x[a,d,k] for a in delta_plus[d]) + sum(y[a,d,k] for a in delta_plus_nr[d]) <= zd[d])
 
-@constraint(model, con21[d in D, k in K, t in T; k < K[end]],
-    sum(x[a,t,d,k] for a in delta_plus[d]) + sum(y[a,t,d,k] for a in delta_plus_nr[d]) >=
-    sum(x[a,t,d,k+1] for a in delta_plus[d]) + sum(y[a,t,d,k+1] for a in delta_plus_nr[d]))
+@constraint(model, con21[d in D, k in K; k < K[end]],
+    sum(x[a,d,k] for a in delta_plus[d]) + sum(y[a,d,k] for a in delta_plus_nr[d]) >=
+    sum(x[a,d,k+1] for a in delta_plus[d]) + sum(y[a,d,k+1] for a in delta_plus_nr[d]))
 
 #write_to_file(model, "modelo.lp")
 
@@ -189,14 +187,14 @@ truck_arcs = [
 flight_arcs = []
 for t in T, d in D, k in K
     for (i,j) in AE
-        if value(x[(i,j),t,d,k]) > thr
+        if value(x[(i,j),d,k]) > thr
             push!(flight_arcs, Dict("t"=>t,"d"=>d,"k"=>k,"i"=>i,"j"=>j,
                 "kind" => ((i,j) in Er ? "service" : "deadhead"),
                 "pass" => 1))
         end
     end
     for (i,j) in AEnr
-        if value(y[(i,j),t,d,k]) > thr
+        if value(y[(i,j),d,k]) > thr
             push!(flight_arcs, Dict("t"=>t,"d"=>d,"k"=>k,"i"=>i,"j"=>j,
                 "kind" => "deadhead", "pass" => 2))
         end
